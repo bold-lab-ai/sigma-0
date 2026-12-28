@@ -19,13 +19,23 @@ def encode(ar, ks, vs):
     """ replace values in ar with values in vs at indices in ks
         (mapping from vs to ks)
     """
-    return vs[jnp.searchsorted(ks, ar)]
+    # ks[:4] holds special sentinel keys in unsorted order
+    # (MASK_VAL, HIDDEN_VAL, NA_VAL, START_VAL); ks[4:] is sorted ascending.
+    # Keep vs sorted so decode() can search vs directly.
+    reg_idx = jnp.minimum(jnp.searchsorted(ks[4:], ar) + 4, ks.shape[0] - 1)
+    out = vs[reg_idx]
+    out = jnp.where(ar == ks[0], vs[0], out)
+    out = jnp.where(ar == ks[1], vs[1], out)
+    out = jnp.where(ar == ks[2], vs[2], out)
+    out = jnp.where(ar == ks[3], vs[3], out)
+    return out
 
 
 
 @jax.jit
 def decode(ar, ks, vs):
-    return encode(ar, vs, ks)
+    idx = jnp.minimum(jnp.searchsorted(vs, ar), vs.shape[0] - 1)
+    return ks[idx]
 
 
 @jax.jit
@@ -116,10 +126,9 @@ def encode_msg_26(
     price_low = encode(price[2], *encoding['price'])
 
     # Base-100 encoding for size: 2 base-100 digits (range 0-9999, same as 24tok)
-    size_high = msg[5] // 100
-    size_low = msg[5] % 100
-    size_high_enc = encode(size_high, *encoding['size_digit'])
-    size_low_enc = encode(size_low, *encoding['size_digit'])
+    size = split_field(msg[5], 2, 2, False)
+    size_high_enc = encode(size[0], *encoding['size_digit'])
+    size_low_enc = encode(size[1], *encoding['size_digit'])
 
     time_comb = encode_time(
         time_s = msg[8],
@@ -136,10 +145,9 @@ def encode_msg_26(
     price_ref_low = encode(price_ref[2], *encoding['price'])
 
     # Base-100 encoding for size_ref
-    size_ref_high = msg[11] // 100
-    size_ref_low = msg[11] % 100
-    size_ref_high_enc = encode(size_ref_high, *encoding['size_digit'])
-    size_ref_low_enc = encode(size_ref_low, *encoding['size_digit'])
+    size_ref = split_field(msg[11], 2, 2, False)
+    size_ref_high_enc = encode(size_ref[0], *encoding['size_digit'])
+    size_ref_low_enc = encode(size_ref[1], *encoding['size_digit'])
 
     time_ref_comb = encode_time(
         time_s = msg[12],
@@ -201,7 +209,7 @@ def decode_msg_26(msg_enc, encoding):
     # Base-100 decoding for size: 2 digits
     size_high = decode(msg_enc[5], *encoding['size_digit'])
     size_low = decode(msg_enc[6], *encoding['size_digit'])
-    size = size_high * 100 + size_low
+    size = combine_field(jnp.stack([size_high, size_low]), 2)
 
     # 26-token indices: time block is at 7:16 (9 tokens: dt_s + dt_ns*3 + ts*2 + tns*3)
     delta_t_s, delta_t_ns, time_s, time_ns = decode_time(msg_enc[7:16], encoding)
@@ -215,7 +223,7 @@ def decode_msg_26(msg_enc, encoding):
     # Base-100 decoding for size_ref: 2 digits
     size_ref_high = decode(msg_enc[19], *encoding['size_digit'])
     size_ref_low = decode(msg_enc[20], *encoding['size_digit'])
-    size_ref = size_ref_high * 100 + size_ref_low
+    size_ref = combine_field(jnp.stack([size_ref_high, size_ref_low]), 2)
 
     time_s_ref, time_ns_ref = decode_time(msg_enc[21:26], encoding)
 

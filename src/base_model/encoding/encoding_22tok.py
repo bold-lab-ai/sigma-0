@@ -19,13 +19,23 @@ def encode(ar, ks, vs):
     """ replace values in ar with values in vs at indices in ks
         (mapping from vs to ks)
     """
-    return vs[jnp.searchsorted(ks, ar)]
+    # ks[:4] holds special sentinel keys in unsorted order
+    # (MASK_VAL, HIDDEN_VAL, NA_VAL, START_VAL); ks[4:] is sorted ascending.
+    # Keep vs sorted so decode() can search vs directly.
+    reg_idx = jnp.minimum(jnp.searchsorted(ks[4:], ar) + 4, ks.shape[0] - 1)
+    out = vs[reg_idx]
+    out = jnp.where(ar == ks[0], vs[0], out)
+    out = jnp.where(ar == ks[1], vs[1], out)
+    out = jnp.where(ar == ks[2], vs[2], out)
+    out = jnp.where(ar == ks[3], vs[3], out)
+    return out
 
 
 
 @jax.jit
 def decode(ar, ks, vs):
-    return encode(ar, vs, ks)
+    idx = jnp.minimum(jnp.searchsorted(vs, ar), vs.shape[0] - 1)
+    return ks[idx]
 
 
 @jax.jit
